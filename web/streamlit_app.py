@@ -22,7 +22,9 @@ from pdf_report import create_pdf
 from valuation import ValuationResult, dcf_tables
 from version import APP_VERSION, MODEL_VERSION
 
-st.set_page_config(page_title="Stocks FairScope", layout="wide")
+# repo layout: web/streamlit_app.py + ../assets; Hugging Face build: streamlit_app.py + ./assets
+LOGO = next(p for p in (Path(__file__).resolve().parents[1] / "assets" / "logo_256.png", Path(__file__).resolve().parent / "assets" / "logo_256.png") if p.is_file())
+st.set_page_config(page_title="Stocks FairScope", page_icon=str(LOGO), layout="wide")
 
 
 @st.cache_data(ttl=3600, show_spinner=False, max_entries=200)
@@ -60,7 +62,9 @@ def pdf_bytes(analysis_id: str, _result: ValuationResult) -> bytes:
         os.unlink(handle.name)
 
 
-st.title("Stocks FairScope")
+logo_col, title_col = st.columns([1, 11], vertical_alignment="center")
+logo_col.image(str(LOGO), width=80)
+title_col.title("Stocks FairScope")
 st.caption(f"DR. NILESH SHAH • {MODEL_VERSION} • v{APP_VERSION} • Educational fair-value estimate, not investment advice • Free Yahoo / Screener.in / NSE / BSE data can be delayed or unavailable")
 
 market_column, query_column = st.columns([1, 4])

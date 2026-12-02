@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="1024" height="1024">
+  <!-- Stocks FairScope logo A "The Scope": lens over rising bars -->
+  <defs>
+    <linearGradient id="aBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0B1E4D"/><stop offset="1" stop-color="#1747A6"/></linearGradient>
+    <linearGradient id="aBar" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#14B8A6"/><stop offset="1" stop-color="#5EEAD4"/></linearGradient>
+    <clipPath id="aLens"><circle cx="88" cy="88" r="46"/></clipPath>
+  </defs>
+  <rect width="200" height="200" rx="44" fill="url(#aBg)"/>
+  <g clip-path="url(#aLens)">
+    <rect x="54" y="98" width="16" height="40" rx="3" fill="url(#aBar)"/>
+    <rect x="80" y="80" width="16" height="58" rx="3" fill="url(#aBar)"/>
+    <rect x="106" y="58" width="16" height="80" rx="3" fill="#F5B700"/>
+    <polyline points="46,104 70,92 96,74 124,52" fill="none" stroke="#FFE7A0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <circle cx="88" cy="88" r="52" fill="none" stroke="#5EEAD4" stroke-width="11"/>
+  <line x1="127" y1="127" x2="160" y2="160" stroke="#F5B700" stroke-width="18" stroke-linecap="round"/>
+</svg>
