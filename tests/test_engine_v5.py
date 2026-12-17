@@ -161,6 +161,12 @@ class EngineFiveOneTests(unittest.TestCase):
         self.assertAlmostEqual(default_assumptions(compounder(market_cap=3e11,**hot)).growth,.10)
         self.assertAlmostEqual(default_assumptions(compounder(market_cap=5e10,**hot)).growth,.13)
         self.assertAlmostEqual(default_assumptions(compounder(**hot)).growth,.16)
+    def test_fast_grower_fades_from_near_term_growth_to_ceiling(self):
+        from valuation import _growth_path
+        a=default_assumptions(compounder(market_cap=3e11,growth_estimate=.4,analyst_growth=.4));path=dict(_growth_path(a))
+        self.assertTrue(.10<a.near_term_growth<=.35);self.assertAlmostEqual(path[1],a.near_term_growth);self.assertAlmostEqual(path[a.high_growth_years],.10)
+        self.assertIsNone(default_assumptions(compounder()).near_term_growth)  # ordinary growers keep the flat first stage
+        self.assertGreater(value_stock(compounder(market_cap=3e11,growth_estimate=.4,analyst_growth=.4)).fair_value,value_stock(compounder(market_cap=3e11,growth_estimate=.4,analyst_growth=.4),replace(a,near_term_growth=None)).fair_value)
     def test_research_is_capitalized(self):
         from fundamentals import research_capital
         data=compounder(statements={**STATEMENTS,"research_development":[100,90,80,70]})

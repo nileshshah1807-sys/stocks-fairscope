@@ -5,6 +5,8 @@ import pytest
 import data_provider
 from data_provider import DataProviderError, fetch_stock
 
+REAL_FETCH_PEERS = data_provider._fetch_peers  # the autouse fixture below stubs it
+
 
 @pytest.fixture(autouse=True)
 def offline_market_lookups():
@@ -88,3 +90,12 @@ def test_short_bse_history_borrows_nse_history_but_keeps_bse_price():
     assert data.symbol == "INDCO.BO"
     assert data.price == 101.0
     assert len(data.long_prices) > 24  # monthly history from the NSE listing, so beta and backtests work
+
+
+def test_peers_skip_other_listings_of_the_same_company():
+    fake=MagicMock();fake.EquityQuery.return_value.valid_values={"industry":["Internet"],"sector":[]}
+    quotes=[{"symbol":"GOOG","longName":"Alphabet Inc.","trailingPE":25},{"symbol":"TCEHY","longName":"Tencent Holdings Ltd","trailingPE":20},
+            {"symbol":"TCTZF","longName":"Tencent Holdings Ltd","trailingPE":20},{"symbol":"META","longName":"Meta Platforms, Inc.","trailingPE":28}]
+    fake.screen.return_value={"quotes":quotes}
+    with patch.dict("sys.modules",{"yfinance":fake}):peers=REAL_FETCH_PEERS("us","","Internet",int(1e12),"GOOGL",False,"Alphabet Inc.")
+    assert peers["symbols"]==("TCEHY","META")

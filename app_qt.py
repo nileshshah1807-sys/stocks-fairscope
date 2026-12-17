@@ -835,7 +835,7 @@ class FairScopeWindow(QMainWindow):
             shown=float(v[key].value());automatic_shown=float(self.auto_assumption_values.get(key,shown))
             if automatic is not None and abs(shown-automatic_shown)<=self.assumption_tolerance(key):return getattr(automatic,attribute)
             return shown/100 if percent else int(shown)
-        return Assumptions(reviewed("growth","growth"),reviewed("discount","discount_rate"),reviewed("terminal","terminal_growth"),reviewed("years","years",False),reviewed("dcf_weight","dcf_weight"),reviewed("graham_weight","graham_weight"),reviewed("relative_weight","relative_weight"),reviewed("margin","margin_of_safety"),high_growth_years=reviewed("high_growth_years","high_growth_years",False),scenario_weights=tuple(automatic.scenario_weights) if automatic is not None else (.25,.50,.25))
+        return Assumptions(reviewed("growth","growth"),reviewed("discount","discount_rate"),reviewed("terminal","terminal_growth"),reviewed("years","years",False),reviewed("dcf_weight","dcf_weight"),reviewed("graham_weight","graham_weight"),reviewed("relative_weight","relative_weight"),reviewed("margin","margin_of_safety"),high_growth_years=reviewed("high_growth_years","high_growth_years",False),scenario_weights=tuple(automatic.scenario_weights) if automatic is not None else (.25,.50,.25),near_term_growth=automatic.near_term_growth if automatic is not None else None)
     def assumption_validation_errors(self):
         if not self.result:return ["Analyze a stock first."]
         a=self.reviewed_assumptions();errors=[];weight_total=(a.dcf_weight+a.graham_weight+a.relative_weight)*100

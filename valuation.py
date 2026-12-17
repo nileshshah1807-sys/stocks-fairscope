@@ -209,6 +209,7 @@ class Assumptions:
     margin_of_safety: float = 0.20  # minimum; risk engine may require more
     high_growth_years: int = 5
     scenario_weights: tuple[float, float, float] = (0.25, 0.50, 0.25)
+    near_term_growth: Optional[float] = None  # year-1 growth when evidence exceeds the size ceiling; fades to `growth` by the end of the high-growth stage
 
 
 @dataclass
@@ -346,6 +347,7 @@ DEFAULT_SCENARIO_WEIGHTS = (.25, .50, .25)
 DEFAULT_HOLDING_DISCOUNT = .20
 SECTOR_BETA = {"technology": 1.15, "communication services": 1.0, "consumer cyclical": 1.15, "consumer defensive": .75, "healthcare": .9, "industrials": 1.05, "basic materials": 1.15, "energy": 1.1, "utilities": .7, "real estate": .9, "financial services": 1.05}
 TARGET_FCFF_MARGIN = {"technology": .18, "communication services": .14, "healthcare": .14, "consumer cyclical": .07, "consumer defensive": .07, "industrials": .08, "basic materials": .08, "energy": .08, "utilities": .10, "real estate": .25}
+NEAR_TERM_GROWTH_CAP = .35
 GROWTH_COMPONENT_WEIGHTS = {"Historical and provider trend": .40, "Analyst consensus": .30, "Fundamental (reinvestment × ROIC)": .30}
 # Damodaran (January 2026), large non-financial firms: minimum interest coverage → synthetic rating → default spread.
 COVERAGE_SPREADS = ((8.5, "AAA", .0040), (6.5, "AA", .0055), (5.5, "A+", .0070), (4.25, "A", .0078), (3.0, "A-", .0089), (2.5, "BBB", .0111), (2.25, "BB+", .0138), (2.0, "BB", .0184), (1.75, "B+", .0275), (1.5, "B", .0321), (1.25, "B-", .0509), (.8, "CCC", .0885), (.65, "CC", .1261), (.2, "C", .16), (float("-inf"), "D", .19))
@@ -879,7 +881,10 @@ def default_assumptions(data: StockData, context: Optional[ValuationContext] = N
     growth = sum(value * GROWTH_COMPONENT_WEIGHTS[name] for name, value in components.items()) / total_weight if total_weight else default_growth
     order_score,_=order_book_assessment(data)
     order_growth_adjustment=max(-.01,min(.015,(order_score-50)/25*.015)) if _valid_positive(data.order_book) else 0.0
-    growth = min(max(growth+order_growth_adjustment, -0.05), ceiling)
+    growth = max(growth+order_growth_adjustment, -0.05)
+    # Fast growers start at their evidence-backed rate (at most 35%) and slow to the size ceiling, instead of being held at the ceiling from year one.
+    near_term = min(growth, NEAR_TERM_GROWTH_CAP) if growth > ceiling else None
+    growth = min(growth, ceiling)
     # Perpetual growth cannot outrun the risk-free rate; a shrinking business gets half the usual long-run rate.
     terminal = min(0.05 if is_india else 0.025, context.capital.risk_free_rate)
     revenue_trend = cagr(data.revenue_history)
@@ -895,6 +900,7 @@ def default_assumptions(data: StockData, context: Optional[ValuationContext] = N
         margin_of_safety=0.20,
         high_growth_years=high_growth,
         scenario_weights=_scenario_weights(data),
+        near_term_growth=near_term,
     )
 
 
@@ -909,11 +915,12 @@ def scenario_assumptions(base: Assumptions) -> dict[str, Assumptions]:
 
 
 def _growth_path(a: Assumptions):
-    """Initial growth for the high-growth stage, then a linear fade to terminal growth by the final forecast year."""
+    """Initial growth for the high-growth stage (fading from near-term growth when set), then a linear fade to terminal growth by the final forecast year."""
     stage_one = max(1, min(a.high_growth_years, a.years))
+    start = a.near_term_growth if a.near_term_growth is not None and a.near_term_growth > a.growth else a.growth
     for year in range(1, a.years + 1):
         if year <= stage_one or a.years == stage_one:
-            yield year, a.growth
+            yield year, start + (a.growth - start) * ((year - 1) / (stage_one - 1) if stage_one > 1 else 1.0)
         else:
             yield year, a.growth + (a.terminal_growth - a.growth) * ((year - stage_one) / (a.years - stage_one))
 
@@ -1421,6 +1428,7 @@ def value_stock(data: StockData, assumptions: Optional[Assumptions] = None, auto
     if drivers.margin_note:notes.append(drivers.margin_note)
     notes.append(f"High-growth stage lasts {max(1,min(base.high_growth_years,base.years))} of {base.years} forecast years, set from how consistently ROIC exceeded the cost of capital; terminal value deducts the reinvestment needed for terminal growth.")
     if growth_parts:notes.append("Initial growth blends "+", ".join(f"{name} {value:.1%}" for name,value in growth_parts.items())+" (weights 40/30/30, re-normalized when a source is missing).")
+    if base.near_term_growth is not None and base.near_term_growth>base.growth:notes.append(f"Fast grower: year-1 growth {base.near_term_growth:.1%} fades to the size ceiling {base.growth:.1%} by year {base.high_growth_years}, then to terminal growth.")
     notes.append(f"Fair value is probability-weighted across scenarios ({scenario_weights[0]:.0%} conservative / {scenario_weights[1]:.0%} base / {scenario_weights[2]:.0%} optimistic); the base-case value is {base_fair:,.2f}.")
     notes.append(f"Governance risk is incorporated into the automatic discount rate; verified order-book coverage can adjust initial growth by at most +1.5 or -1.0 percentage points. Promoter-holding trend contributes to governance risk. Current automatic discount rate: {automatic.discount_rate:.2%}; order-book score: {order_score}/100.")
     notes.append(f"Dynamic valuation buffer is {dynamic_margin:.0%} versus the {base.margin_of_safety:.0%} minimum after financial, quality, governance, order-book, data, sector, and model-disagreement adjustments. This buffer does not guarantee protection from loss.")

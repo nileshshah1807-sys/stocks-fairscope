@@ -21,7 +21,9 @@ class BackgroundProcessingTests(unittest.TestCase):
             calls["count"]+=1
             if calls["count"]<3:raise RuntimeError("429 rate limit")
             return result.data
-        with patch.object(background_processing,"fetch_stock",side_effect=fake_fetch):outcome=analyze_with_retry(0,BatchItem("TEST","US"),JobControl(),3)
+        start=time.monotonic()
+        with patch.object(background_processing,"fetch_stock",side_effect=fake_fetch),patch.object(background_processing,"RATE_LIMIT_DELAY",.05):outcome=analyze_with_retry(0,BatchItem("TEST","US"),JobControl(),3)
+        self.assertLess(time.monotonic()-start,1.5)  # the rate-limit wait (patched to .05 s, .1 s) was used, not the 0.8 s + 1.6 s network-error wait
         self.assertIsNotNone(outcome.result);self.assertEqual(outcome.attempts,3);self.assertTrue(is_transient_error("connection timeout"))
     def test_cancel_before_start(self):
         control=JobControl();control.cancel();outcome=analyze_with_retry(0,BatchItem("TEST","US"),control,3);self.assertTrue(outcome.cancelled);self.assertIsNone(outcome.result)

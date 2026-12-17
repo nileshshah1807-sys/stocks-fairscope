@@ -38,6 +38,8 @@ class JobControl:
             if self.cancelled:return False
         return not self.cancelled
 
+RATE_LIMIT_DELAY=10.0
+
 def analyze_with_retry(index:int,item:BatchItem,control:JobControl,retries:int=3,force_refresh:bool=False)->ItemOutcome:
     attempts=0;last_error=""
     while attempts<max(1,retries):
@@ -47,7 +49,8 @@ def analyze_with_retry(index:int,item:BatchItem,control:JobControl,retries:int=3
         except Exception as exc:
             last_error=str(exc)
             if attempts>=retries or not is_transient_error(last_error):break
-            delay=min(8.0,.8*(2**(attempts-1)))+random.uniform(0,.35)
+            rate_limited=any(token in last_error.lower() for token in ("429","rate limit","too many requests"))
+            delay=(min(30.0,RATE_LIMIT_DELAY*(2**(attempts-1))) if rate_limited else min(8.0,.8*(2**(attempts-1))))+random.uniform(0,.35)  # Yahoo keeps refusing for tens of seconds after a 429
             deadline=time.monotonic()+delay
             while time.monotonic()<deadline:
                 if control.cancelled:return ItemOutcome(index,item,None,"Cancelled",attempts,True)

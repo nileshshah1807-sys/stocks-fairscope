@@ -293,7 +293,7 @@ def _fit_line(pairs:list[tuple[float,float]])->Optional[list[float]]:
     return [mean_y-slope*mean_x,slope,low,high]
 
 @ttl_cache(6*3600,maxsize=128,cache_if=lambda result:bool(result["symbols"]))
-def _fetch_peers(region:str,sector:str,industry:str,market_cap_bucket:int,own_symbol:str,include_enterprise:bool=True)->dict:
+def _fetch_peers(region:str,sector:str,industry:str,market_cap_bucket:int,own_symbol:str,include_enterprise:bool=True,own_name:str="")->dict:
     """Same-region peers by industry/sector and size: trailing/forward P/E, P/B, EV/EBITDA, ROE (P/B ÷ P/E), and EPS growth."""
     empty={"pe":None,"pb":None,"forward_pe":None,"ev_ebitda":None,"ev_revenue":None,"roe":None,"growth":None,"pe_growth_fit":None,"pb_roe_fit":None,"symbols":()}
     try:
@@ -301,7 +301,7 @@ def _fetch_peers(region:str,sector:str,industry:str,market_cap_bucket:int,own_sy
         cap=float(market_cap_bucket);probe=yf.EquityQuery("eq",["region",region]);scopes=[]
         if industry and industry in probe.valid_values.get("industry",[]):scopes.append(("industry",industry))
         if sector and sector in probe.valid_values.get("sector",[]):scopes.append(("sector",sector))
-        pe_values=[];pb_values=[];forward=[];roes=[];growths=[];pe_growth=[];pb_roe=[];symbols=[];seen={_peer_key(own_symbol)}
+        pe_values=[];pb_values=[];forward=[];roes=[];growths=[];pe_growth=[];pb_roe=[];symbols=[];seen={_peer_key(own_symbol)};names={own_name.lower()}-{""}
         for field,value in scopes:
             for broad in (False,True):
                 filters=[yf.EquityQuery("eq",["region",region]),yf.EquityQuery("eq",[field,value])]
@@ -311,7 +311,8 @@ def _fetch_peers(region:str,sector:str,industry:str,market_cap_bucket:int,own_sy
                 response=yf.screen(yf.EquityQuery("and",filters),size=40,sortField="intradaymarketcap",sortAsc=False)
                 for quote in response.get("quotes",[]):
                     symbol=str(quote.get("symbol") or "");key=_peer_key(symbol)
-                    if not symbol or key in seen:continue
+                    name=str(quote.get("longName") or quote.get("shortName") or "").lower()
+                    if not symbol or key in seen or name in names:continue  # one listing per company: GOOG is not a peer of GOOGL, TCEHY and TCTZF are one Tencent
                     pe=_number(quote.get("trailingPE"));pb=_number(quote.get("priceToBook"));forward_pe=_number(quote.get("forwardPE"));eps_forward=_number(quote.get("epsForward"));eps_trailing=_number(quote.get("epsTrailingTwelveMonths"))
                     if pe is not None and 3<=pe<=80:pe_values.append(pe)
                     if pb is not None and .1<=pb<=15:pb_values.append(pb)
@@ -320,7 +321,7 @@ def _fetch_peers(region:str,sector:str,industry:str,market_cap_bucket:int,own_sy
                     if eps_forward is not None and eps_trailing and eps_trailing>0 and -.5<eps_forward/eps_trailing-1<1:
                         growths.append(eps_forward/eps_trailing-1)
                         if pe is not None and 3<=pe<=80:pe_growth.append((eps_forward/eps_trailing-1,pe))
-                    if pe is not None or pb is not None:symbols.append(symbol);seen.add(key)
+                    if pe is not None or pb is not None:symbols.append(symbol);seen.add(key);names.add(name or key)
                     if len(symbols)>=12:break
                 if len(symbols)>=8:break
             if len(symbols)>=8:break
@@ -353,6 +354,7 @@ def _fetch_stock(symbol:str,market:str,database,force_refresh:bool,allow_stale:O
             # Yahoo's BSE history is often weeks long or missing (beta, chart and backtests break); the NSE listing of the same company has the full record.
             nse=yf.Ticker(symbol[:-3]+".NS");nse_history=nse.history(period="10y",auto_adjust=False)
             if len(nse_history)>len(history):ticker,history=nse,nse_history
+        if history.empty and symbol.split(".")[0].isdigit():raise DataProviderError(f"{symbol.split('.')[0]} is a BSE number code; Yahoo Finance lists BSE shares by trading symbol. Type the company name or its symbol instead (for example RELIANCE, not 500325). Companies traded only on BSE without a Yahoo symbol cannot be valued.")
         if history.empty:raise DataProviderError(f"No market data found for {symbol}. Check the ticker and exchange.")
         price=_number((quote if quote is not None and len(quote) else history["Close"].dropna()).iloc[-1])
         if not price or price<=0:raise DataProviderError(f"No valid latest price found for {symbol}.")
@@ -439,7 +441,7 @@ def _fetch_stock(symbol:str,market:str,database,force_refresh:bool,allow_stale:O
         if len(fcf_history)<3:warnings.append("Fewer than three annual free-cash-flow observations were available.")
         sector=info.get("sector") or "Not available";industry=info.get("industry") or "Not available";market_cap=_number(info.get("marketCap"));region="in" if market in {"NSE","BSE"} else "us";cap_bucket=int(round((market_cap or 0)/100_000_000)*100_000_000)
         financial_like="financial" in sector.lower() or "real estate" in sector.lower() or any(key in industry.lower() for key in ("bank","insurance","credit services","capital markets","reit"))
-        peers=_fetch_peers(region,sector,industry,cap_bucket,symbol,not financial_like);peer_pe,peer_pb,peer_symbols=peers["pe"],peers["pb"],peers["symbols"]
+        peers=_fetch_peers(region,sector,industry,cap_bucket,symbol,not financial_like,str(info.get("longName") or info.get("shortName") or ""));peer_pe,peer_pb,peer_symbols=peers["pe"],peers["pb"],peers["symbols"]
         if not peer_symbols:warnings.append("Free peer screening returned too few usable comparable companies.")
         total_debt=_number(info.get("totalDebt")) or _first(balance,["Total Debt"]);cash=_number(info.get("totalCash")) or _first(balance,["Cash Cash Equivalents And Short Term Investments","Cash And Cash Equivalents"])
         ebitda=_number(info.get("ebitda")) or _first(income,["EBITDA","Normalized EBITDA"]);ebit=_first(income,["EBIT","Operating Income"]);interest=abs(_first(income,["Interest Expense","Interest Expense Non Operating"]) or 0) or None
