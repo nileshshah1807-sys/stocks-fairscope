@@ -90,7 +90,7 @@ if result:
     data, currency = result.data, result.data.currency
     st.subheader(f"{data.company} ({data.symbol})")
     st.markdown(f"**Sector:** {data.sector or 'Not reported'} • **Industry:** {data.industry or 'Not reported'} • **Market:** {data.market}")
-    st.caption(f"{result.methodology_profile} • data: {data.data_provider}")
+    st.caption(f"{result.methodology_profile} • data: {data.data_provider}" + (f" • ⚠️ {data.cache_status}, {data.cache_age_hours:.0f} h old" if data.is_stale else ""))
     required = (result.cost_of_capital or {}).get("cost_of_equity")
     price, fair, upside, buffer, implied = st.columns(5)
     price.metric("Market price", money(data.price, currency))

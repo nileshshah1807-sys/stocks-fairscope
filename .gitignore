@@ -36,3 +36,5 @@ space_build/
 # Test coverage data (contains local paths)
 .coverage
 coverage.xml
+
+.claude/settings.local.json

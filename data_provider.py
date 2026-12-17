@@ -348,8 +348,13 @@ def _fetch_stock(symbol:str,market:str,database,force_refresh:bool,allow_stale:O
         raise DataProviderError("yfinance is not installed. Run: pip install -r requirements.txt") from exc
     try:
         ticker=yf.Ticker(symbol);history=ticker.history(period="10y",auto_adjust=False)  # ten years so SEC-backed backtests have prices; beta still uses the 5-year index overlap
+        quote=history["Close"].dropna() if not history.empty else None  # the listing's own latest close, kept even if the NSE history stands in
+        if symbol.endswith(".BO") and len(history)<500:
+            # Yahoo's BSE history is often weeks long or missing (beta, chart and backtests break); the NSE listing of the same company has the full record.
+            nse=yf.Ticker(symbol[:-3]+".NS");nse_history=nse.history(period="10y",auto_adjust=False)
+            if len(nse_history)>len(history):ticker,history=nse,nse_history
         if history.empty:raise DataProviderError(f"No market data found for {symbol}. Check the ticker and exchange.")
-        price=_number(history["Close"].dropna().iloc[-1])
+        price=_number((quote if quote is not None and len(quote) else history["Close"].dropna()).iloc[-1])
         if not price or price<=0:raise DataProviderError(f"No valid latest price found for {symbol}.")
         warnings=["Free Yahoo Finance data may be delayed, incomplete, rate-limited, or changed without notice. Verify official filings."]
         info=_optional(lambda:ticker.info) or {}
@@ -371,6 +376,10 @@ def _fetch_stock(symbol:str,market:str,database,force_refresh:bool,allow_stale:O
             if _number(info.get("marketCap")):info["sharesOutstanding"]=info["marketCap"]/price  # ADR-equivalent shares, consistent with the quoted price
             warnings.append(f"Financial statements are reported in {reporting} and were converted to {currency} at {fx:.6g} ({reporting}{currency}=X); the share count is listing-equivalent (market cap ÷ price).")
         shares=_number(info.get("sharesOutstanding"))
+        implied=_number(info.get("impliedSharesOutstanding"));cap_shares=(_number(info.get("marketCap")) or 0)/price
+        if fx==1 and implied and shares and abs(implied/shares-1)>.1 and abs(cap_shares/implied-1)<.1:
+            # Several share classes (BRK-B, GOOGL): sharesOutstanding counts one class, market cap all of them in this listing's units.
+            shares=implied;warnings.append("The company has several share classes; the share count is the all-class total in this listing's units (Yahoo implied shares).")
         if not shares:
             try:shares=_number(ticker.get_shares_full(start=None,end=None).dropna().iloc[-1])
             except Exception:pass
@@ -424,7 +433,8 @@ def _fetch_stock(symbol:str,market:str,database,force_refresh:bool,allow_stale:O
                 analyst_growth=estimate(("+1y","0y"));analyst_long_term=estimate(("LTG","+5y"))
         except Exception:pass
         long_dates,long_closes,long_adjusted=_monthly_series(history)
-        equity=_first(balance,["Stockholders Equity","Total Stockholder Equity"]);bvps=_number(info.get("bookValue")) or ((equity/shares) if equity and shares else None)
+        equity=_first(balance,["Stockholders Equity","Total Stockholder Equity"]);own_bvps=(equity/shares) if equity and shares else None;bvps=_number(info.get("bookValue"))
+        if bvps is None or (own_bvps is not None and own_bvps>0 and not .33<bvps/own_bvps<3):bvps=own_bvps  # Yahoo quotes BRK-B book value per class-A share
         growths=[_number(info.get("earningsGrowth")),_number(info.get("revenueGrowth")),cagr(statements.get("revenue",[])),cagr(statements.get("net_income",[]))];growths=[x for x in growths if x is not None and -.5<x<1]
         if len(fcf_history)<3:warnings.append("Fewer than three annual free-cash-flow observations were available.")
         sector=info.get("sector") or "Not available";industry=info.get("industry") or "Not available";market_cap=_number(info.get("marketCap"));region="in" if market in {"NSE","BSE"} else "us";cap_bucket=int(round((market_cap or 0)/100_000_000)*100_000_000)

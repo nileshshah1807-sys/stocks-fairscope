@@ -1,4 +1,4 @@
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -55,3 +55,36 @@ def test_fetch_stock_not_found():
 
         with pytest.raises(DataProviderError, match="No market data found"):
             fetch_stock('INVALID', 'US', force_refresh=True)
+
+def _frame(close, days):
+    import pandas as pd
+    index = pd.date_range("2016-01-01", periods=days, freq="B")
+    return pd.DataFrame({"Close": [close] * days, "Adj Close": [close] * days, "Low": [close] * days, "High": [close] * days}, index=index)
+
+def test_share_classes_use_all_class_total_and_matching_book_value():
+    """BRK-B: Yahoo counts one class in sharesOutstanding and quotes book value per class-A share; per-share values must use the all-class total."""
+    import pandas as pd
+    with patch("yfinance.Ticker") as mock_ticker:
+        ticker = mock_ticker.return_value
+        ticker.history.return_value = _frame(500.0, 3)
+        ticker.info = {"longName": "Two Class Co", "sharesOutstanding": 1_000, "impliedSharesOutstanding": 3_000, "marketCap": 1_500_000,
+                       "bookValue": 600_000.0, "sector": "Financial Services", "industry": "Insurance - Diversified", "currency": "USD"}
+        ticker.cashflow = ticker.income_stmt = None
+        ticker.balance_sheet = pd.DataFrame({pd.Timestamp("2025-12-31"): [900_000.0]}, index=["Stockholders Equity"])
+        data = fetch_stock("TWOCLS", "US", force_refresh=True)
+    assert data.shares == 3_000
+    assert data.book_value_per_share == 300.0
+
+def test_short_bse_history_borrows_nse_history_but_keeps_bse_price():
+    def ticker_for(symbol):
+        ticker = MagicMock()
+        ticker.history.return_value = _frame(101.0, 20) if symbol.endswith(".BO") else _frame(100.0, 600)
+        ticker.info = {"longName": "Indian Co", "sharesOutstanding": 1_000, "marketCap": 100_000, "sector": "Industrials", "industry": "Conglomerates", "currency": "INR"}
+        ticker.cashflow = ticker.income_stmt = ticker.balance_sheet = None
+        return ticker
+    from india_sources import IndiaSourceResult
+    with patch("yfinance.Ticker", side_effect=ticker_for), patch.object(data_provider, "verify_indian_stock", return_value=IndiaSourceResult()), patch.object(data_provider, "screener_profile", return_value={}):
+        data = fetch_stock("INDCO", "BSE", force_refresh=True)
+    assert data.symbol == "INDCO.BO"
+    assert data.price == 101.0
+    assert len(data.long_prices) > 24  # monthly history from the NSE listing, so beta and backtests work
