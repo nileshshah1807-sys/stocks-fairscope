@@ -159,6 +159,7 @@ class StockData:
     cache_saved_at: str = ""
     cache_age_hours: float = 0.0
     is_stale: bool = False
+    limited_data: bool = False  # the provider refused the company profile
     # Engine-5 inputs: market-based cost of capital, aligned statements, peers, own history, and long-run Indian data
     beta: Optional[float] = None
     beta_source: str = ""
@@ -1407,6 +1408,7 @@ def value_stock(data: StockData, assumptions: Optional[Assumptions] = None, auto
     completeness=available/3*100
     confidence_points=int(round(quality_score*.30+agreement_score*.20+(100-risk_score)*.15+business_score*.15+(100-governance_score)*.10+completeness*.10))
     if terminal_share is not None and terminal_share>.75:confidence_points-=5
+    if data.limited_data:confidence_points-=15
     if fallback_used:confidence_points=min(confidence_points,49)
     confidence_points=max(0,min(100,confidence_points))
     confidence="Higher" if confidence_points>=75 else "Moderate" if confidence_points>=50 else "Low"

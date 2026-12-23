@@ -1,7 +1,7 @@
 """Free Yahoo Finance adapter through yfinance. No API key is required."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from statistics import median
 from typing import Any, Optional
 
@@ -50,6 +50,28 @@ def _search_profile(yf,symbol:str)->dict:
     except Exception:return {}
     match=next((quote for quote in quotes if str(quote.get("symbol","")).upper()==symbol.upper()),{})
     return {key:match[source] for key,source in (("longName","longname"),("shortName","shortname"),("sector","sector"),("industry","industry")) if match.get(source)}
+
+def _statement_currency(symbol:str)->Optional[str]:
+    """Currency of the published accounts, from the statements feed, which still answers when Yahoo refuses the profile that normally names it."""
+    from yfinance.data import YfData
+    now=int(datetime.now(timezone.utc).timestamp())
+    response=YfData().get(f"https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{symbol}",params={"symbol":symbol,"type":"annualNetIncome,annualStockholdersEquity","period1":now-5*366*86400,"period2":now})
+    for series in response.json()["timeseries"]["result"]:
+        for key in ("annualNetIncome","annualStockholdersEquity"):
+            for entry in series.get(key) or []:
+                if entry and entry.get("currencyCode"):return entry["currencyCode"]
+    return None
+
+def _latest_quarter(ticker)->dict:
+    """Profile fields rebuilt from the quarterly accounts: growth against the same quarter a year earlier, and the latest debt and cash."""
+    income=_optional(lambda:ticker.quarterly_income_stmt);balance=_optional(lambda:ticker.quarterly_balance_sheet);fields={}
+    for key,names in (("revenueGrowth",["Total Revenue","Operating Revenue"]),("earningsGrowth",["Net Income","Net Income Common Stockholders"])):
+        row=next((income.loc[name].dropna() for name in names if name in income.index),None) if income is not None else None
+        if row is None or not len(row):continue
+        prior=next((float(value) for date,value in row.items() if 350<=(row.index[0]-date).days<=380),None)  # by date: Yahoo sometimes skips a quarter
+        if prior and prior>0:fields[key]=float(row.iloc[0])/prior-1
+    fields["totalDebt"]=_first(balance,["Total Debt"]);fields["totalCash"]=_first(balance,["Cash Cash Equivalents And Short Term Investments","Cash And Cash Equivalents"])
+    return {key:value for key,value in fields.items() if value is not None}
 
 def normalize_symbol(raw:str,market:str)->str:
     symbol=raw.strip().upper().replace(" ","")
@@ -368,7 +390,14 @@ def _fetch_stock(symbol:str,market:str,database,force_refresh:bool,allow_stale:O
             info={**backup(),**{key:value for key,value in info.items() if value is not None}}
         cashflow=_optional(lambda:ticker.cashflow);income=_optional(lambda:ticker.income_stmt);balance=_optional(lambda:ticker.balance_sheet)
         # Foreign listings (ADRs such as TSM) report in their home currency; convert so per-share values match the quoted price.
-        currency=info.get("currency") or ("INR" if market in {"NSE","BSE"} else "USD");reporting=info.get("financialCurrency") or currency;fx=1.0
+        currency=info.get("currency") or ("INR" if market in {"NSE","BSE"} else "USD");reporting=info.get("financialCurrency");fx=1.0
+        if not profile_complete:
+            warnings.append("Limited data: Yahoo refused the company profile, so analyst forecasts, comparison companies and governance ratings may be missing. Treat this fair value as less certain.")
+            info={**_latest_quarter(ticker),**{key:value for key,value in info.items() if value is not None}}
+            if not reporting and any(frame is not None and not frame.empty for frame in (income,balance,cashflow)):
+                reporting=_optional(lambda:_statement_currency(symbol))
+                if not reporting:raise DataProviderError(f"The currency of {symbol}'s accounts could not be confirmed, so the app will not value it with possibly mixed currencies. Retry shortly.")
+        reporting=reporting or currency
         if reporting!=currency:
             fx=_fx_rate(reporting,currency)
             if fx is None:raise DataProviderError(f"{symbol} reports in {reporting} but trades in {currency}, and the {reporting}/{currency} exchange rate was unavailable; the app will not value it with mixed currencies. Retry shortly.")
@@ -546,7 +575,7 @@ def _fetch_stock(symbol:str,market:str,database,force_refresh:bool,allow_stale:O
             current_assets=_first(balance,["Current Assets","Total Current Assets"]),current_liabilities=_first(balance,["Current Liabilities","Total Current Liabilities"]),stockholder_equity=equity,operating_cash_flow=ocf,net_income=net_income_history[0] if net_income_history else None,
             peer_median_pe=peer_pe,peer_median_pb=peer_pb,peer_symbols=list(peer_symbols),fiscal_years=years,return_on_equity=return_on_equity,return_on_assets=_number(info.get("returnOnAssets")),gross_margins=_number(info.get("grossMargins")),operating_margins=_number(info.get("operatingMargins")),profit_margins=_number(info.get("profitMargins")),
             diluted_shares_history=diluted,receivables_history=receivables,inventory_history=inventory,capital_expenditure=abs(_first(cashflow,["Capital Expenditure","Capital Expenditures"]) or 0) or None,audit_risk=_number(info.get("auditRisk")),board_risk=_number(info.get("boardRisk")),shareholder_rights_risk=_number(info.get("shareHolderRightsRisk")),overall_governance_risk=_number(info.get("overallRisk")),insider_ownership=_number(info.get("heldPercentInsiders")),promoter_holding_history=promoter_history,promoter_holding_periods=promoter_periods,price_history=closes,price_dates=price_dates,
-            data_provider=provider_label,source_symbol=symbol,source_updated_date=source_updated,licensed_data=False,data_sources=sources,source_checks=checks,source_discrepancies=discrepancies,lineage=lineage,financial_metrics=financial_metrics,cache_status="network",
+            data_provider=provider_label,source_symbol=symbol,source_updated_date=source_updated,licensed_data=False,data_sources=sources,source_checks=checks,source_discrepancies=discrepancies,lineage=lineage,financial_metrics=financial_metrics,cache_status="network",limited_data=not profile_complete,
             beta=beta,beta_source=beta_source,beta_standard_error=beta_error if regression_beta is not None else None,statement_years=statement_years,statements=statements,long_history=long_history,long_history_periods=long_periods,long_statement_years=list(sec[0]) if sec else [],long_statements=dict(sec[1]) if sec else {},long_price_dates=long_dates,long_prices=long_closes,long_adjusted_prices=long_adjusted,
             non_operating_investments=_first(balance,["Long Term Equity Investment","Investments In Other Ventures Under Equity Method"]),minority_interest=_first(balance,["Minority Interest"]),
             forward_eps=forward_eps,forward_pe=_number(info.get("forwardPE")),enterprise_to_ebitda=_number(info.get("enterpriseToEbitda")),analyst_growth=analyst_growth,analyst_long_term_growth=analyst_long_term,

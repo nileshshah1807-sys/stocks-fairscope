@@ -123,6 +123,33 @@ class StockLoaderTests(unittest.TestCase):
         self.assertEqual((outcome.company,outcome.sector,outcome.industry),("Test Corporation","Industrials","Engineering & Construction"))
         self.assertIsNone(database.load_stock("TEST","US",allow_expired=True));self.screener_profile.assert_not_called()
 
+    def test_refused_profile_still_converts_foreign_accounts(self):
+        # The website's case: Yahoo refuses the profile, which is where the reporting currency normally comes from.
+        income=statement({"Operating Revenue":[1000.0,900.0,800.0,700.0],"Net Income":[100.0,90.0,80.0,70.0]})
+        with patch.object(data_provider,"_statement_currency",return_value="TWD"):
+            data,_database=self.fetch(fake_yfinance(ValueError("Invalid crumb"),income,fx=.03))
+        self.assertNotIsInstance(data,Exception,data);self.assertAlmostEqual(data.revenue_history[0],30.0);self.assertTrue(data.limited_data)
+
+    def test_refused_profile_with_unknown_reporting_currency_is_not_valued(self):
+        with patch.object(data_provider,"_statement_currency",return_value=None):
+            outcome,_database=self.fetch(fake_yfinance(ValueError("Invalid crumb"),statement({"Operating Revenue":[1000,900,800,700]})))
+        self.assertIsInstance(outcome,data_provider.DataProviderError);self.assertIn("currency",str(outcome))
+
+    def test_refused_profile_uses_latest_quarter_for_growth_debt_and_cash(self):
+        import pandas as pd
+        quarters=pd.to_datetime(["2026-09-30","2026-03-31","2025-12-31","2025-09-30","2025-06-30"])  # one quarter missing, as Yahoo does for AMZN
+        fake=fake_yfinance(ValueError("Invalid crumb"),statement({"Operating Revenue":[1000,900,800,700],"Net Income":[100,90,80,70]}))
+        fake.Ticker.quarterly_income_stmt=pd.DataFrame({"Operating Revenue":[360,310,300,300,250],"Net Income":[30,31,30,20,18]},index=quarters).T
+        fake.Ticker.quarterly_balance_sheet=pd.DataFrame({"Total Debt":[50,40,30,20,10],"Cash And Cash Equivalents":[None,7,6,5,4]},index=quarters).T
+        with patch.object(data_provider,"_statement_currency",return_value="USD"):data,_database=self.fetch(fake)
+        cagr=(1000/700)**(1/3)-1
+        self.assertAlmostEqual(data.growth_estimate,(.2+cagr)/2)  # median of +50% profit, +20% sales, and the two yearly trends (both about 12.6%)
+        self.assertEqual((data.total_debt,data.cash),(50,7));self.assertTrue(any("Limited data" in warning for warning in data.warnings))
+
+    def test_full_profile_is_not_marked_limited(self):
+        data,_database=self.fetch(fake_yfinance({"sharesOutstanding":100,"sector":"Technology","currency":"USD"}))
+        self.assertFalse(data.limited_data)
+
     def test_screener_fills_indian_profile_when_yahoo_refuses_both(self):
         outcome,_database=self.fetch(fake_yfinance(ValueError("Invalid crumb")),"TEST.NS","NSE",IndiaSourceResult(),screener={"longName":"Test Industries Ltd","sector":"Industrials","industry":"Civil Construction"})
         self.assertEqual((outcome.company,outcome.sector,outcome.industry),("Test Industries Ltd","Industrials","Civil Construction"))

@@ -29,6 +29,11 @@ def compounder(**changes):
         long_price_dates=months,long_prices=prices,long_adjusted_prices=prices)
     return replace(base,**changes)
 
+class LimitedDataTests(unittest.TestCase):
+    def test_limited_data_lowers_confidence_but_not_the_value(self):
+        full=value_stock(compounder(),monte_carlo_iterations=0);limited=value_stock(compounder(limited_data=True),monte_carlo_iterations=0)
+        self.assertEqual(limited.confidence_score,full.confidence_score-15);self.assertEqual(limited.fair_value,full.fair_value)
+
 class CostOfCapitalTests(unittest.TestCase):
     def test_capm_blume_beta_and_wacc(self):
         data=compounder(total_debt=3000,interest_expense=180,market_cap=6000);capital=cost_of_capital(data,"Technology operating company",.21,20,20)
