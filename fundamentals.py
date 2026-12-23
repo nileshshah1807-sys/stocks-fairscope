@@ -33,24 +33,38 @@ def _ratio(numerator:Optional[float],denominator:Optional[float])->Optional[floa
     if numerator is None or denominator is None or denominator==0:return None
     return numerator/denominator
 
-def normalized_cash_flows(statements:dict,revenue_latest:Optional[float],shares:Optional[float])->tuple[Optional[float],Optional[float],Optional[float]]:
-    """Margin-based normalization: latest revenue × median margin, so growing companies are not anchored to stale years.
+def has_cyclical_margins(sector:str,industry:str)->bool:
+    """Commodity producers and chip makers: providers file chips under Technology, but their margins boom and bust."""
+    return sector.lower() in {"energy","basic materials"} or "semiconductor" in industry.lower()
+
+def margin_is_climbing(margins:list[Optional[float]])->bool:
+    """True when the latest four yearly margins (latest first) are all known and each year beat the one before."""
+    recent=margins[:4]
+    return len(recent)==4 and None not in recent and all(newer>older for newer,older in zip(recent,recent[1:]))
+
+def recent_margin(margins:list[Optional[float]],cyclical:bool=False)->float:
+    """Median margin; after three straight yearly rises the latest year carries half the weight, except for cyclicals, where a climb often marks the peak."""
+    middle=median([margin for margin in margins if margin is not None])
+    return .5*margins[0]+.5*middle if not cyclical and margin_is_climbing(margins) else middle
+
+def normalized_cash_flows(statements:dict,revenue_latest:Optional[float],shares:Optional[float],cyclical:bool=False)->tuple[Optional[float],Optional[float],Optional[float]]:
+    """Margin-based normalization: latest revenue × recent margin (see recent_margin), so growing companies are not anchored to stale years.
 
     Returns (normalized free cash flow after stock-based compensation, normalized net income, EPS).
     """
     revenue=statements.get("revenue") or [];fcf=statements.get("free_cash_flow") or [];ocf=statements.get("operating_cash_flow") or [];capex=statements.get("capital_expenditure") or [];sbc=statements.get("stock_based_compensation") or [];income=statements.get("net_income") or []
     fcf_margins=[];net_margins=[]
     for index,sales in enumerate(revenue):
-        if sales is None or sales<=0:continue
+        if sales is None or sales<=0:fcf_margins.append(None);net_margins.append(None);continue
         cash=value_at(fcf,index)
         if cash is None and value_at(ocf,index) is not None and value_at(capex,index) is not None:
             spend=value_at(capex,index);cash=value_at(ocf,index)+(spend if spend<=0 else -spend)
-        if cash is not None:fcf_margins.append((cash-(value_at(sbc,index) or 0))/sales)
+        fcf_margins.append((cash-(value_at(sbc,index) or 0))/sales if cash is not None else None)
         profit=value_at(income,index)
-        if profit is not None:net_margins.append(profit/sales)
+        net_margins.append(profit/sales if profit is not None else None)
     base=revenue_latest if revenue_latest and revenue_latest>0 else None
-    normalized_fcf=base*median(fcf_margins) if base and len(fcf_margins)>=2 else None
-    normalized_income=base*median(net_margins) if base and len(net_margins)>=2 else None
+    normalized_fcf=base*recent_margin(fcf_margins,cyclical) if base and sum(margin is not None for margin in fcf_margins)>=2 else None
+    normalized_income=base*recent_margin(net_margins,cyclical) if base and sum(margin is not None for margin in net_margins)>=2 else None
     eps=normalized_income/shares if normalized_income is not None and shares else None
     return normalized_fcf,normalized_income,eps
 

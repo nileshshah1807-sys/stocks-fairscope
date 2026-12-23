@@ -74,6 +74,23 @@ class OperatingModelTests(unittest.TestCase):
         fcf,income,eps=normalized_cash_flows(STATEMENTS,1000,100)
         margins=sorted([(210-20)/1000,(185-18)/900,(160-15)/810,(144-12)/730]);self.assertAlmostEqual(fcf,1000*(margins[1]+margins[2])/2);self.assertAlmostEqual(eps,income/100)
         levels=sorted([210-20,185-18,160-15,144-12]);self.assertGreater(fcf,(levels[1]+levels[2])/2)
+    def test_margin_rising_three_years_in_a_row_gives_the_latest_year_half_the_weight(self):
+        rising={**STATEMENTS,"ebit":[300,90,40.5,-73],"net_income":[250,81,32.4,-73],"free_cash_flow":[320,108,48.6,-21.9],"stock_based_compensation":[20,18,16.2,14.6]}
+        drivers=build_context(compounder(statements=rising)).drivers
+        self.assertAlmostEqual(drivers.ebit_margin,.5*.30+.5*.075);self.assertIn("rose three years in a row",drivers.margin_note)
+        fcf,income,_=normalized_cash_flows(rising,1000,100)
+        self.assertAlmostEqual(fcf,1000*(.5*.30+.5*.07));self.assertAlmostEqual(income,1000*(.5*.25+.5*.065))
+    def test_margin_that_did_not_rise_every_year_keeps_the_median(self):
+        for ebit in ([300,40.5,81,-73],[300,90,None,-73],[-73,40.5,90,300]):
+            margins=sorted(value/sales for value,sales in zip(ebit,STATEMENTS["revenue"]) if value is not None);middle=len(margins)//2
+            expected=margins[middle] if len(margins)%2 else (margins[middle-1]+margins[middle])/2
+            drivers=build_context(compounder(statements={**STATEMENTS,"ebit":ebit})).drivers
+            self.assertAlmostEqual(drivers.ebit_margin,expected);self.assertEqual(drivers.margin_note,"")
+    def test_cyclical_companies_never_lean_on_the_latest_margin(self):
+        rising={**STATEMENTS,"ebit":[300,90,40.5,-73],"net_income":[250,81,32.4,-73]}
+        self.assertAlmostEqual(build_context(compounder(sector="Energy",statements=rising)).drivers.ebit_margin,.075)
+        self.assertAlmostEqual(build_context(compounder(industry="Semiconductors",statements=rising)).drivers.ebit_margin,.075)
+        self.assertAlmostEqual(normalized_cash_flows(rising,1000,100,cyclical=True)[1],65)
     def test_loss_maker_uses_margin_convergence(self):
         data=StockData(symbol="LOSS",company="Loss",market="US",currency="USD",price=5,shares=100,free_cash_flow=-50,eps=-.4,book_value_per_share=3,sector="Technology",revenue_history=[1000,800,600])
         result=value_stock(data,monte_carlo_iterations=0)

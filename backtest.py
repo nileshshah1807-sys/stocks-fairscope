@@ -12,7 +12,7 @@ from datetime import date, timedelta
 from statistics import median
 from typing import Optional
 
-from fundamentals import cagr, month_key, normalized_cash_flows, value_at
+from fundamentals import cagr, has_cyclical_margins, month_key, normalized_cash_flows, value_at
 from valuation import StockData, value_stock
 
 REPORTING_LAG_DAYS=90
@@ -56,7 +56,7 @@ def as_of_snapshot(data:StockData,years_back:int)->Optional[tuple[StockData,floa
     shares=value_at(statements.get("diluted_shares",[]),0)
     if not shares or not data.shares or not .5<=shares/data.shares<=2:shares=data.shares
     def latest(key):return value_at(statements.get(key,[]),0)
-    fcf,income,eps=normalized_cash_flows(statements,revenue[0],shares);net=_clean(statements.get("net_income",[]))
+    fcf,income,eps=normalized_cash_flows(statements,revenue[0],shares,cyclical=has_cyclical_margins(data.sector,data.industry));net=_clean(statements.get("net_income",[]))
     if income is None and net and shares:eps=median(net)/shares
     equity=latest("equity");ebit=latest("ebit");ebitda=latest("ebitda")
     if ebitda is None and ebit is not None and latest("depreciation") is not None:ebitda=ebit+latest("depreciation")

@@ -6,7 +6,7 @@ from statistics import median
 from typing import Any, Optional
 
 import sec_facts
-from fundamentals import cagr, level_adjusted_long_median, normalized_cash_flows
+from fundamentals import cagr, has_cyclical_margins, level_adjusted_long_median, normalized_cash_flows
 from india_sources import screener_asset_quality, screener_long_history, screener_profile, verify_indian_stock
 from local_database import get_local_database
 from logger import get_logger
@@ -419,7 +419,7 @@ def _fetch_stock(symbol:str,market:str,database,force_refresh:bool,allow_stale:O
         if not revenue_history and _number(info.get("totalRevenue")) is not None:revenue_history=[_number(info.get("totalRevenue"))];warnings.append("Annual revenue history was unavailable; trailing revenue was used for fallback analysis.")
         if not net_income_history and _number(info.get("netIncomeToCommon")) is not None:net_income_history=[_number(info.get("netIncomeToCommon"))]
         if not fcf_history and _number(info.get("freeCashflow")) is not None:fcf_history=[_number(info.get("freeCashflow"))];warnings.append("Annual FCF history was unavailable; trailing free cash flow was used.")
-        latest_revenue=revenue_history[0] if revenue_history else None;margin_fcf,margin_income,_eps=normalized_cash_flows(statements,latest_revenue,shares)
+        latest_revenue=revenue_history[0] if revenue_history else None;margin_fcf,margin_income,_eps=normalized_cash_flows(statements,latest_revenue,shares,cyclical=has_cyclical_margins(str(info.get("sector") or ""),str(info.get("industry") or "")))
         normalized_income=margin_income if margin_income is not None else (median(net_income_history) if net_income_history else None)
         eps=(normalized_income/shares) if normalized_income is not None and shares else (_number(info.get("trailingEps")) or _number(info.get("forwardEps")))
         normalized_fcf=margin_fcf if margin_fcf is not None else ((median(fcf_history)-(median(sbc_values) if sbc_values else 0.0)) if fcf_history else None)
@@ -494,8 +494,8 @@ def _fetch_stock(symbol:str,market:str,database,force_refresh:bool,allow_stale:O
         if fx!=1:add_lineage("Currency conversion",f"1 {reporting} = {fx:.6g} {currency}","Yahoo Finance",f"https://finance.yahoo.com/quote/{reporting}{currency}%3DX",source_updated,"Statement amounts converted from the reporting currency to the listing currency; share count is listing-equivalent (market cap ÷ price)","Derived")
         if shares is not None:add_lineage("Shares outstanding",f"{shares:,.0f}","Yahoo Finance",quote_url+"/key-statistics",source_updated,"Reported shares outstanding; fallback to share-history endpoint","Received")
         if revenue_history:add_lineage("Revenue history",f"{len(revenue_history)} annual values","Yahoo Finance",quote_url+"/financials",periods,"Up to five annual statement values, latest first","Received")
-        if normalized_income is not None:add_lineage("Normalized net income",f"{currency} {normalized_income:,.2f}","Yahoo Finance"+(" + Screener.in" if long_net_margin is not None else ""),quote_url+"/financials",periods,"Latest revenue × median net margin"+(" blended with the level-matched 10-year Screener.in median" if long_net_margin is not None else "")+"; median net income when margins are unavailable","Normalized")
-        if normalized_fcf is not None:add_lineage("Normalized free cash flow",f"{currency} {normalized_fcf:,.2f}","Yahoo Finance",quote_url+"/cash-flow",periods,"Latest revenue × median FCF margin after stock-based compensation; median FCF fallback","Normalized")
+        if normalized_income is not None:add_lineage("Normalized net income",f"{currency} {normalized_income:,.2f}","Yahoo Finance"+(" + Screener.in" if long_net_margin is not None else ""),quote_url+"/financials",periods,"Latest revenue × median net margin (half weight on the latest year after three straight yearly rises)"+(" blended with the level-matched 10-year Screener.in median" if long_net_margin is not None else "")+"; median net income when margins are unavailable","Normalized")
+        if normalized_fcf is not None:add_lineage("Normalized free cash flow",f"{currency} {normalized_fcf:,.2f}","Yahoo Finance",quote_url+"/cash-flow",periods,"Latest revenue × median FCF margin after stock-based compensation (half weight on the latest year after three straight yearly rises); median FCF fallback","Normalized")
         if sbc_values:add_lineage("Stock-based compensation",f"{currency} {sbc_values[0]:,.2f}","Yahoo Finance",quote_url+"/cash-flow",periods,"Deducted from free cash flow as a real cost to shareholders","Received")
         if eps is not None:add_lineage("Normalized EPS",f"{currency} {eps:,.4f}","Yahoo Finance",quote_url+"/financials",periods,"Normalized net income divided by current shares; reported EPS fallback","Derived")
         if sec:add_lineage("SEC EDGAR 10-K history",f"{len(sec[0])} fiscal years • {len(sec[1])} line items","SEC EDGAR",f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={sec[2]}&type=10-K",f"{sec[0][-1][:4]}–{sec[0][0][:4]}","us-gaap facts from 10-K filings (latest filing wins for restated years); feeds long-run margins, ROCE, tax, payout, and backtests","Received")

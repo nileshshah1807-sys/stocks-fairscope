@@ -20,12 +20,15 @@ from fundamentals import (
     capital_allocation,
     cash_conversion_cycle,
     effective_tax_rate,
+    has_cyclical_margins,
     historical_multiples,
     institutional_trend,
     level_adjusted_long_median,
+    margin_is_climbing,
     margin_stability,
     owner_earnings,
     piotroski_f_score,
+    recent_margin,
     research_capital,
     roic_history,
     series,
@@ -479,11 +482,18 @@ def build_drivers(data: StockData, profile: str, tax: float) -> Drivers:
     drivers.observations = len(fcff_margins)
     fcff_margin = median(fcff_margins) if fcff_margins else None
     ebit_margin = median(ebit_margins) if ebit_margins else None
+    # Three straight yearly rises: the latest year gets half the weight, and free cash flow moves with the after-tax margin change.
     recent_margins = [value_at(ebit, index) / sales if sales and sales > 0 and value_at(ebit, index) is not None else None for index, sales in enumerate(revenue)]
+    if ebit_margin is not None and not has_cyclical_margins(data.sector, data.industry) and margin_is_climbing(recent_margins):
+        lifted = recent_margin(recent_margins[:5])
+        drivers.margin_note = f"Operating margin rose three years in a row, so the latest year ({recent_margins[0]:.1%}) carries half the weight against the median ({ebit_margin:.1%})."
+        if fcff_margin is not None:
+            fcff_margin += (lifted - ebit_margin) * (1 - tax)
+        ebit_margin = lifted
     long_run = level_adjusted_long_median((data.long_history or {}).get("ebit_margin", []), data.long_history_periods, data.statement_years, recent_margins)
     if ebit_margin is not None and long_run is not None:
         adjusted = long_run if profile == "Cyclical / commodity" else .5 * ebit_margin + .5 * long_run
-        drivers.margin_note = ("Mid-cycle: 10-year median operating margin" if profile == "Cyclical / commodity" else "Operating margin blends recent and 10-year medians") + f" ({ebit_margin:.1%} recent, {long_run:.1%} long-run; Screener.in history level-matched to Yahoo)."
+        drivers.margin_note = (drivers.margin_note + " " if drivers.margin_note else "") + ("Mid-cycle: 10-year median operating margin" if profile == "Cyclical / commodity" else "Operating margin blends recent and 10-year medians") + f" ({ebit_margin:.1%} recent, {long_run:.1%} long-run; Screener.in history level-matched to Yahoo)."
         if fcff_margin is not None:
             fcff_margin += (adjusted - ebit_margin) * (1 - tax)
         ebit_margin = adjusted
@@ -1367,7 +1377,7 @@ def value_stock(data: StockData, assumptions: Optional[Assumptions] = None, auto
         if context.relative_label.startswith("Peer P/B fallback"):fallback_reasons.append("Peer P/E was unusable; peer P/B was applied to positive book value.")
     scenario_values=[scenarios[name].fair_value for name in ("Conservative","Base","Optimistic")]
     fair=sum(weight*value for weight,value in zip(scenario_weights,scenario_values)) if all(_valid_positive(value) for value in scenario_values) else base_fair
-    notes: list[str] = ["Cash flow and earnings inputs are normalized as latest revenue × median multi-year margin; stock-based compensation is deducted from free cash flow."]
+    notes: list[str] = ["Cash flow and earnings inputs are normalized as latest revenue × median multi-year margin (half weight on the latest year after three straight yearly rises); stock-based compensation is deducted from free cash flow."]
 
     base_values=[x for x in (scenarios["Base"].dcf,scenarios["Base"].graham,scenarios["Base"].relative) if _valid_positive(x)]
     available=len(base_values)
