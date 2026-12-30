@@ -96,6 +96,32 @@ class OperatingModelTests(unittest.TestCase):
         self.assertAlmostEqual(build_context(compounder(sector="Energy",statements=rising)).drivers.ebit_margin,.075)
         self.assertAlmostEqual(build_context(compounder(industry="Semiconductors",statements=rising)).drivers.ebit_margin,.075)
         self.assertAlmostEqual(normalized_cash_flows(rising,1000,100,cyclical=True)[1],65)
+    def test_newly_profitable_company_is_not_valued_on_its_old_losses(self):
+        # Shaped like Okta: losses in half the reported years, then a small and rising profit.
+        turned={**STATEMENTS,"ebit":[89,18,-117,-310],"net_income":[80,10,-125,-320],"working_capital_change":[0,0,0,0]}
+        data=compounder(statements=turned);result=value_stock(data,monte_carlo_iterations=0);drivers=build_context(data).drivers
+        self.assertEqual(result.model_labels["dcf"],"Revenue DCF (margin convergence)");self.assertEqual(drivers.target_margin,.18);self.assertLess(drivers.current_margin,.18)
+        self.assertTrue(any("lost money in at least half" in reason for reason in result.fallback_reasons))
+        still_losing=value_stock(compounder(statements={**turned,"ebit":[-40,-60,-117,-310]},free_cash_flow=-50),monte_carlo_iterations=0)
+        self.assertGreaterEqual(result.scenarios["Base"].dcf,still_losing.scenarios["Base"].dcf)  # turning a profit never lowers the value
+        self.assertAlmostEqual(normalized_cash_flows(turned,1000,100)[1],80)
+    def test_profit_recovery_is_not_counted_again_as_sales_growth(self):
+        turned={**STATEMENTS,"ebit":[89,18,-117,-310],"net_income":[80,10,-125,-320],"working_capital_change":[0,0,0,0]}
+        def growth(**changes):return value_stock(compounder(**changes),monte_carlo_iterations=0).growth_components["Analyst consensus"]
+        self.assertAlmostEqual(growth(statements=turned,growth_estimate=.10,analyst_growth=.93),.10)
+        self.assertAlmostEqual(growth(statements=turned,growth_estimate=.10,analyst_growth=.06),.06)
+        self.assertAlmostEqual(growth(growth_estimate=.10,analyst_growth=.12),.12)
+    def test_old_loss_rule_leaves_other_companies_alone(self):
+        turned={**STATEMENTS,"ebit":[89,18,-117,-310],"net_income":[80,10,-125,-320],"working_capital_change":[0,0,0,0]}
+        one_loss={**turned,"ebit":[89,80,70,-310],"net_income":[80,70,60,-320]}
+        shrinking={**turned,"revenue":[730,810,900,1000]}
+        for data in (compounder(),compounder(statements=one_loss),compounder(statements=shrinking),compounder(industry="Semiconductors",statements=turned)):
+            self.assertNotEqual(build_context(data).drivers.basis,"Revenue DCF (margin convergence)")
+        self.assertLess(normalized_cash_flows(turned,1000,100,cyclical=True)[1],0)
+        # A normalized loss stays a loss, so peer EV/Sales keeps valuing the company.
+        self.assertLess(normalized_cash_flows({**turned,"net_income":[8,-90,-125,-320]},1000,100)[1],0)
+        # A one-off tax credit can lift net income far above operating profit; the operating margin caps it.
+        self.assertAlmostEqual(normalized_cash_flows({**turned,"net_income":[600,10,-125,-320]},1000,100)[1],89)
     def test_loss_maker_uses_margin_convergence(self):
         data=StockData(symbol="LOSS",company="Loss",market="US",currency="USD",price=5,shares=100,free_cash_flow=-50,eps=-.4,book_value_per_share=3,sector="Technology",revenue_history=[1000,800,600])
         result=value_stock(data,monte_carlo_iterations=0)

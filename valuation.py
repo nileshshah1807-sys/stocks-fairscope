@@ -26,6 +26,7 @@ from fundamentals import (
     level_adjusted_long_median,
     margin_is_climbing,
     margin_stability,
+    mostly_losses,
     owner_earnings,
     piotroski_f_score,
     recent_margin,
@@ -522,13 +523,18 @@ def build_drivers(data: StockData, profile: str, tax: float) -> Drivers:
     drivers.roic_history = roic_history(data, tax)
     if drivers.nopat_margin and drivers.nopat_margin > 0 and fcff_margin is not None:
         drivers.reinvestment_rate = min(1.5, max(-.5, 1 - fcff_margin / drivers.nopat_margin))
-    if fcff_margin is not None and fcff_margin > 0 and drivers.revenue and drivers.shares:
+    # A growing business that lost money in at least half of its reported years has not shown its mature margin yet, so a first small
+    # profit is not frozen forever: like a loss-maker, it converges to the sector target.
+    target = TARGET_FCFF_MARGIN.get(data.sector.lower(), .08)
+    maturing = (fcff_margin is not None and fcff_margin < target and mostly_losses(recent_margins) and (cagr(revenue) or 0) > 0
+                and profile != "Cyclical / commodity" and not has_cyclical_margins(data.sector, data.industry))
+    if fcff_margin is not None and fcff_margin > 0 and drivers.revenue and drivers.shares and not maturing:
         drivers.basis = "FCFF"
-    elif _valid_positive(data.free_cash_flow) and drivers.shares:
+    elif _valid_positive(data.free_cash_flow) and drivers.shares and not maturing:
         drivers.basis = "Equity FCF"
     elif drivers.revenue and drivers.shares:
         drivers.basis = "Revenue DCF (margin convergence)"
-        drivers.target_margin = TARGET_FCFF_MARGIN.get(data.sector.lower(), .08)
+        drivers.target_margin = target
         current = fcff_margin if fcff_margin is not None else (data.free_cash_flow / drivers.revenue if data.free_cash_flow is not None and isfinite(data.free_cash_flow) else 0.0)
         drivers.current_margin = min(current, drivers.target_margin)
     return drivers
@@ -552,10 +558,14 @@ def growth_components(data: StockData, context: ValuationContext) -> dict[str, f
     if data.growth_estimate is not None and isfinite(data.growth_estimate):
         components["Historical and provider trend"] = data.growth_estimate
     analyst = data.analyst_long_term_growth if data.analyst_long_term_growth is not None else data.analyst_growth
-    if analyst is not None and isfinite(analyst) and -.5 < analyst < 1:
-        components["Analyst consensus"] = analyst
     d = context.drivers
-    if d.reinvestment_rate is not None and d.roic is not None and d.reinvestment_rate > 0 and d.roic > 0:
+    if analyst is not None and isfinite(analyst) and -.5 < analyst < 1:
+        if d.basis == "Revenue DCF (margin convergence)" and "Historical and provider trend" in components:
+            # Analysts forecast earnings; growth beyond the trend is margin recovery, which the convergence path already counts.
+            analyst = min(analyst, components["Historical and provider trend"])
+        components["Analyst consensus"] = analyst
+    # A company still growing into its margin has no meaningful ROIC yet; a near-zero one would read as "no growth".
+    if d.basis != "Revenue DCF (margin convergence)" and d.reinvestment_rate is not None and d.roic is not None and d.reinvestment_rate > 0 and d.roic > 0:
         components["Fundamental (reinvestment × ROIC)"] = min(.40, d.reinvestment_rate * d.roic)
     return components
 
@@ -1373,7 +1383,7 @@ def value_stock(data: StockData, assumptions: Optional[Assumptions] = None, auto
         raise ValueError("Fair value unavailable: the free sources supplied no usable positive cash flow, revenue-per-share fallback, book/net-cash floor, or peer-supported earnings/book input. Verify the ticker and filings; the app will not fabricate a value.")
     fallback_reasons=[]
     if profile!="Financial institution":
-        if drivers.basis=="Revenue DCF (margin convergence)" and scenarios["Base"].dcf is not None:fallback_reasons.append(f"Positive normalized free cash flow was unavailable; revenue is projected with free-cash-flow margins converging from {drivers.current_margin:.1%} to a {drivers.target_margin:.0%} sector target.")
+        if drivers.basis=="Revenue DCF (margin convergence)" and scenarios["Base"].dcf is not None:fallback_reasons.append(("The company lost money in at least half of its reported years" if drivers.fcff_margin and drivers.fcff_margin>0 else "Positive normalized free cash flow was unavailable")+f"; revenue is projected with free-cash-flow margins converging from {drivers.current_margin:.1%} to a {drivers.target_margin:.0%} sector target.")
         if not dividends_used and earnings_power_value(data,base,drivers,context.equity_spread) is None and asset_book_value(data) is not None:labels["graham"]="Asset / book floor";fallback_reasons.append("Positive normalized operating earnings were unavailable; a conservative positive book-value or net-cash floor was used.")
         if context.relative_label.startswith("Peer P/B fallback"):fallback_reasons.append("Peer P/E was unusable; peer P/B was applied to positive book value.")
     scenario_values=[scenarios[name].fair_value for name in ("Conservative","Base","Optimistic")]

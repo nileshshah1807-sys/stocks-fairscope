@@ -272,7 +272,7 @@ Cost of equity = risk-free rate + beta × equity risk premium + company-specific
 - **Earnings power value** replaces Graham's formula: normalized after-tax operating profit ÷ cost of capital, less net claims — the zero-growth value.
 - **Relative value:** peer P/E (growth-adjusted), forward P/E, EV/EBITDA, or ROE-adjusted P/B for financials, blended 60/40 with the stock's own median multiples at past fiscal year-ends.
 - **Financial institutions** keep residual income and justified P/B or embedded value; bank Gross/Net NPA is read from Screener.in quarterly results when available.
-- **Loss-making companies** use a revenue DCF with free-cash-flow margins converging to a sector target (fallback, minimum 35% buffer). **Holding companies** credit listed investments (enter market value under External review) after a 20% holding discount.
+- **Loss-making companies**, and growing ones that lost money in at least half of their reported years, use a revenue DCF with free-cash-flow margins converging to a sector target (fallback, minimum 35% buffer). **Holding companies** credit listed investments (enter market value under External review) after a 20% holding discount.
 
 ### Growth and scenarios
 Initial growth blends the historical/provider trend (40%), analyst consensus (30%), and fundamental growth = reinvestment rate × ROIC (30%), re-normalized when a source is missing. Fair value is probability-weighted across the three scenarios; the base-case value is shown alongside.

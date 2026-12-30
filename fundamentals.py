@@ -47,6 +47,11 @@ def recent_margin(margins:list[Optional[float]],cyclical:bool=False)->float:
     middle=median([margin for margin in margins if margin is not None])
     return .5*margins[0]+.5*middle if not cyclical and margin_is_climbing(margins) else middle
 
+def mostly_losses(margins:list[Optional[float]])->bool:
+    """True when at least half of the latest five reported yearly margins are losses, so their median says little about a business that has since turned."""
+    known=[margin for margin in margins[:5] if margin is not None]
+    return len(known)>=3 and 2*sum(margin<0 for margin in known)>=len(known)
+
 def normalized_cash_flows(statements:dict,revenue_latest:Optional[float],shares:Optional[float],cyclical:bool=False)->tuple[Optional[float],Optional[float],Optional[float]]:
     """Margin-based normalization: latest revenue × recent margin (see recent_margin), so growing companies are not anchored to stale years.
 
@@ -65,6 +70,11 @@ def normalized_cash_flows(statements:dict,revenue_latest:Optional[float],shares:
     base=revenue_latest if revenue_latest and revenue_latest>0 else None
     normalized_fcf=base*recent_margin(fcf_margins,cyclical) if base and sum(margin is not None for margin in fcf_margins)>=2 else None
     normalized_income=base*recent_margin(net_margins,cyclical) if base and sum(margin is not None for margin in net_margins)>=2 else None
+    operating=value_at(statements.get("ebit") or [],0);profit_margin=value_at(net_margins,0)
+    if normalized_income and normalized_income>0 and not cyclical and mostly_losses(net_margins) and profit_margin and operating and min(profit_margin,operating)>0:
+        # Old losses can leave a near-zero profit that breaks every P/E, so the latest year stands in, capped at the operating margin so a one-off
+        # tax credit does not count as earning power. A normalized loss stays a loss: peer EV/Sales then values the company instead.
+        normalized_income=base*min(profit_margin,operating/revenue[0])
     eps=normalized_income/shares if normalized_income is not None and shares else None
     return normalized_fcf,normalized_income,eps
 
